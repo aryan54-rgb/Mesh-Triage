@@ -1,0 +1,51 @@
+# General/IDE
+.DS_Store
+.idea/
+.vscode/
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.swp
+.gemini/
+
+# Go
+# Compiled binaries/libraries
+bin/
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+# Dependency directories (only if vendor/ is not desired)
+# vendor/
+go.work
+
+# Flutter / Dart
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+.packages
+.pub-cache/
+.pub/
+build/
+*.flutter-plugins-dependencies
+
+# Android-specific
+.gradle/
+local.properties
+*.apk
+*.ap_
+*.dex
+*.class
+
+# Environment variables / Secrets
+.env
+.env.*
+secrets.yaml
+
+# PostgreSQL / Local databases
+data/
+pgdata/
