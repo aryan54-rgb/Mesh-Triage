@@ -13,14 +13,14 @@ import (
 // ---------------------------------------------------------------------------
 
 // testConfig returns a small, fast config for unit testing.
+
 func testConfig() Config {
 	return Config{
-		MaxEntries:     10,
-		TTL:            100 * time.Millisecond,
-		CleanupInterval: 50 * time.Millisecond,
+		MaxEntries:10,
+		TTL:100 * time.Millisecond,
+		CleanuInterval:50 * time.Millisecond,
 	}
 }
-
 // newTestCache creates a cache with a controllable clock.
 func newTestCache(cfg Config, now func() time.Time) *PacketCache {
 	cfg.normalize()

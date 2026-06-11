@@ -7,4 +7,5 @@ func main() {
 	// - Listen on BLE for incoming packets
 	// - Upload to backend via HTTPS/WebSocket
 	// - Report gateway status
+
 }
