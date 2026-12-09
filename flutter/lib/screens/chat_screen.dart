@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'dart:convert';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
@@ -13,7 +14,7 @@ class ChatScreen extends StatefulWidget {
 }
 
 class _ChatScreenState extends State<ChatScreen> {
-  final TextEditingController _messageController = TextEditingController(text: 'Hello World');
+  final TextEditingController _messageController = TextEditingController();
 
   @override
   void dispose() {
@@ -24,64 +25,100 @@ class _ChatScreenState extends State<ChatScreen> {
   @override
   Widget build(BuildContext context) {
     final controller = context.watch<AppController>();
-    return Column(
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
-          child: Card(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text('Live Chat', style: Theme.of(context).textTheme.titleLarge),
-                  const SizedBox(height: 8),
-                  Text('Messages are encoded by Go FFI before sending over BLE and decoded on arrival.', style: Theme.of(context).textTheme.bodyMedium),
-                  const SizedBox(height: 16),
-                  TextField(
-                    controller: _messageController,
-                    maxLines: 3,
-                    decoration: const InputDecoration(
-                      labelText: 'Message',
-                      hintText: 'Type a message to send',
+    return CustomScrollView(
+      slivers: [
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
+            child: Card(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Live Chat',
+                      style: Theme.of(context).textTheme.titleLarge,
                     ),
-                  ),
-                  const SizedBox(height: 12),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: FilledButton.icon(
-                          onPressed: () async {
-                            await controller.sendMessage(_messageController.text);
-                          },
-                          icon: const Icon(Icons.send),
-                          label: const Text('Send'),
+                    const SizedBox(height: 8),
+                    Text(
+                      controller.connected
+                          ? 'Messages stay on these phones. Keep both apps open while chatting.'
+                          : 'Connect to a phone in Nearby to start chatting.',
+                      style: Theme.of(context).textTheme.bodyMedium,
+                    ),
+                    const SizedBox(height: 16),
+                    TextField(
+                      controller: _messageController,
+                      minLines: 1,
+                      maxLines: 3,
+                      onChanged: (_) => setState(() {}),
+                      decoration: InputDecoration(
+                        labelText: 'Message',
+                        hintText: 'Type a message to send',
+                        counterText:
+                            '${utf8.encode(_messageController.text.trim()).length}/512 bytes',
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: FilledButton.icon(
+                            onPressed:
+                                !controller.canSend ||
+                                    _messageController.text.trim().isEmpty ||
+                                    utf8
+                                            .encode(
+                                              _messageController.text.trim(),
+                                            )
+                                            .length >
+                                        512
+                                ? null
+                                : () async {
+                                    final text = _messageController.text;
+                                    final sent = await controller.sendMessage(
+                                      text,
+                                    );
+                                    if (mounted &&
+                                        sent &&
+                                        _messageController.text == text) {
+                                      setState(
+                                        () => _messageController.clear(),
+                                      );
+                                    }
+                                  },
+                            icon: const Icon(Icons.send),
+                            label: Text(
+                              controller.sending ? 'Sending…' : 'Send',
+                            ),
+                          ),
                         ),
-                      ),
-                      const SizedBox(width: 12),
-                      OutlinedButton(
-                        onPressed: () {
-                          setState(() {
-                            _messageController.text = 'Hello World';
-                          });
-                        },
-                        child: const Text('Reset'),
-                      ),
-                    ],
-                  ),
-                ],
+                        const SizedBox(width: 12),
+                        OutlinedButton(
+                          onPressed: () {
+                            setState(() {
+                              _messageController.clear();
+                            });
+                          },
+                          child: const Text('Clear'),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
         ),
-        Expanded(
-          child: ListView.builder(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-            itemCount: controller.messages.length,
-            itemBuilder: (context, index) {
-              final message = controller.messages[index];
+        SliverPadding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+          sliver: SliverList(
+            delegate: SliverChildBuilderDelegate((context, index) {
+              final message =
+                  controller.messages[controller.messages.length - 1 - index];
               return _MessageBubble(message: message);
-            },
+            }, childCount: controller.messages.length),
           ),
         ),
       ],
@@ -102,10 +139,12 @@ class _MessageBubble extends StatelessWidget {
     final color = isSystem
         ? Theme.of(context).colorScheme.surfaceContainerHighest
         : isSent
-            ? Theme.of(context).colorScheme.primary
-            : Theme.of(context).colorScheme.secondaryContainer;
+        ? Theme.of(context).colorScheme.primary
+        : Theme.of(context).colorScheme.secondaryContainer;
 
-    final textColor = isSent ? Colors.white : Theme.of(context).colorScheme.onSurface;
+    final textColor = isSent
+        ? Colors.white
+        : Theme.of(context).colorScheme.onSurface;
     final timestamp = DateFormat.Hm().format(message.timestamp);
 
     return Align(
@@ -113,7 +152,9 @@ class _MessageBubble extends StatelessWidget {
       child: Container(
         margin: const EdgeInsets.only(bottom: 12),
         padding: const EdgeInsets.all(14),
-        constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.78),
+        constraints: BoxConstraints(
+          maxWidth: MediaQuery.of(context).size.width * 0.78,
+        ),
         decoration: BoxDecoration(
           color: color,
           borderRadius: BorderRadius.circular(18),
@@ -121,9 +162,18 @@ class _MessageBubble extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(message.text, style: TextStyle(color: textColor, fontSize: 15)),
+            Text(
+              message.text,
+              style: TextStyle(color: textColor, fontSize: 15),
+            ),
             const SizedBox(height: 6),
-            Text(timestamp, style: TextStyle(color: textColor.withValues(alpha: 0.75), fontSize: 11)),
+            Text(
+              timestamp,
+              style: TextStyle(
+                color: textColor.withValues(alpha: 0.75),
+                fontSize: 11,
+              ),
+            ),
           ],
         ),
       ),

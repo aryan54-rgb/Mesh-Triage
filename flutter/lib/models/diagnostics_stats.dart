@@ -39,6 +39,7 @@ class DiagnosticsStats {
     int? bytesReceived,
     String? connectionStatus,
     int? rssi,
+    bool clearRssi = false,
     bool? advertising,
     bool? scanning,
   }) {
@@ -48,7 +49,7 @@ class DiagnosticsStats {
       bytesSent: bytesSent ?? this.bytesSent,
       bytesReceived: bytesReceived ?? this.bytesReceived,
       connectionStatus: connectionStatus ?? this.connectionStatus,
-      rssi: rssi ?? this.rssi,
+      rssi: clearRssi ? null : rssi ?? this.rssi,
       advertising: advertising ?? this.advertising,
       scanning: scanning ?? this.scanning,
     );
