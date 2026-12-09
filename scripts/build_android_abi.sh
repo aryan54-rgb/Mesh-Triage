@@ -50,9 +50,9 @@ if [ -z "$ANDROID_NDK_ROOT" ]; then
   fi
 fi
 
-if [ -d "$ANDROID_NDK_ROOT" ] && [ "$(find "$ANDROID_NDK_ROOT" -mindepth 1 -maxdepth 1 -type d 2>/dev/null)" ]; then
-  NDK_VERSION="$(find "$ANDROID_NDK_ROOT" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
-  NDK_PATH="$NDK_VERSION"
+if [ -d "$ANDROID_NDK_ROOT" ] && [ ! -d "$ANDROID_NDK_ROOT/toolchains" ]; then
+  NDK_VERSION="$(cd "$ANDROID_NDK_ROOT" && printf '%s\n' */ | grep '^[0-9]' | sort -t. -k1,1n -k2,2n -k3,3n | tail -1)"
+  NDK_PATH="$ANDROID_NDK_ROOT/${NDK_VERSION%/}"
 else
   NDK_PATH="$ANDROID_NDK_ROOT"
 fi
@@ -120,6 +120,8 @@ build_abi() {
     ./cmd/ble-packet
 
   if [ -f "$OUTPUT_DIR/android/$abi/libble_packet.so" ]; then
+    mkdir -p "$PROJECT_ROOT/flutter/android/app/src/main/jniLibs/$abi"
+    cp "$OUTPUT_DIR/android/$abi/libble_packet.so" "$PROJECT_ROOT/flutter/android/app/src/main/jniLibs/$abi/"
     size=$(du -h "$OUTPUT_DIR/android/$abi/libble_packet.so" | cut -f1)
     echo "OK: Build successful: $abi ($size)"
   else
@@ -140,6 +142,6 @@ echo "Output structure:"
 find "$OUTPUT_DIR/android" -name "libble_packet.so" -print
 echo ""
 echo "Next steps:"
-echo "1. Copy *.so files to Android native library directories:"
+echo "1. Libraries have been copied to Android native library directories:"
 echo "   flutter/android/app/src/main/jniLibs/<abi>/libble_packet.so"
 echo "2. Run: cd flutter && flutter pub get && flutter build apk --debug"

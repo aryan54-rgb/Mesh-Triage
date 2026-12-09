@@ -39,7 +39,7 @@ echo "Go version: $(go version)"
 
 # Navigate to Go project directory
 GO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../go" && pwd)"
-OUTPUT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../build_output" && pwd)"
+OUTPUT_DIR="$GO_DIR/../build_output"
 
 echo "Go module directory: $GO_DIR"
 echo "Output directory: $OUTPUT_DIR"

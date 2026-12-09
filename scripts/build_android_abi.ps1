@@ -59,8 +59,8 @@ if (-not $env:ANDROID_NDK_ROOT) {
 }
 
 $ndkPath = $env:ANDROID_NDK_ROOT
-if (Test-Path $ndkPath) {
-  $versions = @(Get-ChildItem $ndkPath -Directory | Sort-Object Name -Descending)
+if ((Test-Path $ndkPath) -and -not (Test-Path (Join-Path $ndkPath 'toolchains'))) {
+  $versions = @(Get-ChildItem $ndkPath -Directory | Where-Object { $_.Name -match '^\d+(\.\d+)+$' } | Sort-Object { [version]$_.Name } -Descending)
   if ($versions) {
     $ndkPath = $versions[0].FullName
   }
@@ -136,6 +136,9 @@ function Build-ABI {
 
   $libPath = Join-Path $outputDir "android\$abi\libble_packet.so"
   if (Test-Path $libPath) {
+    $destination = Join-Path $projectRoot "flutter\android\app\src\main\jniLibs\$abi"
+    New-Item -ItemType Directory -Path $destination -Force | Out-Null
+    Copy-Item -LiteralPath $libPath -Destination (Join-Path $destination 'libble_packet.so') -Force
     $size = (Get-Item $libPath).Length / 1MB
     Write-Host "OK: Build successful: $abi ($([Math]::Round($size, 2)) MB)" -ForegroundColor Green
   }
@@ -145,9 +148,19 @@ function Build-ABI {
   }
 }
 
-foreach ($abi in $abiMap.Keys) {
-  $config = $abiMap[$abi]
-  Build-ABI -abi $abi -clangTarget $config.clangTarget -goarch $config.goarch -goarm $config.goarm
+$savedEnvironment = @{}
+foreach ($name in @('CGO_ENABLED', 'GOOS', 'GOARCH', 'GOARM', 'CC')) {
+  $savedEnvironment[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
+}
+try {
+  foreach ($abi in $abiMap.Keys) {
+    $config = $abiMap[$abi]
+    Build-ABI -abi $abi -clangTarget $config.clangTarget -goarch $config.goarch -goarm $config.goarm
+  }
+} finally {
+  foreach ($name in $savedEnvironment.Keys) {
+    [Environment]::SetEnvironmentVariable($name, $savedEnvironment[$name], 'Process')
+  }
 }
 
 Write-Host ""
@@ -160,6 +173,6 @@ Get-ChildItem "$outputDir\android\" -Recurse -Filter "*.so" | ForEach-Object {
 
 Write-Host ""
 Write-Host "Next steps:" -ForegroundColor Yellow
-Write-Host "1. Copy *.so files to Android native library directories:" -ForegroundColor Yellow
+Write-Host "1. Libraries have been copied to Android native library directories:" -ForegroundColor Yellow
 Write-Host "   flutter/android/app/src/main/jniLibs/<abi>/libble_packet.so" -ForegroundColor Gray
 Write-Host "2. Run: cd flutter && flutter pub get && flutter build apk --debug" -ForegroundColor Gray
