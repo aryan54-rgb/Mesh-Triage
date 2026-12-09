@@ -4,15 +4,19 @@ import 'package:ffi/ffi.dart';
 import 'dart:convert';
 
 /// Dart FFI binding for BLE packet serialization Go library
-/// 
+///
 /// This module provides clean Dart wrappers around the CGO functions:
 /// - BuildPacket(): Serializes a message into BLE packet bytes
 /// - ParsePacket(): Deserializes packet bytes into a message
-/// 
+///
 /// All communication happens via JSON strings for maximum portability.
 
 // Load the shared library
 DynamicLibrary _loadLibrary() {
+  final override = Platform.environment['BLE_PACKET_LIBRARY'];
+  if (override != null && override.isNotEmpty) {
+    return DynamicLibrary.open(override);
+  }
   if (Platform.isAndroid) {
     return DynamicLibrary.open('libble_packet.so');
   } else if (Platform.isIOS) {
@@ -65,7 +69,8 @@ class BuildPacketResponse {
   factory BuildPacketResponse.fromJson(Map<String, dynamic> json) {
     List<int>? data;
     if (json['data'] != null) {
-      data = List<int>.from(json['data'] as List);
+      // encoding/json marshals Go []byte as base64, not a JSON array.
+      data = base64Decode(json['data'] as String);
     }
 
     return BuildPacketResponse(
@@ -115,10 +120,10 @@ class ParsePacketResponse {
 }
 
 /// Build a BLE packet from messageID and payload
-/// 
+///
 /// Returns a [BuildPacketResponse] with the serialized packet bytes if successful,
 /// or error details if the operation fails.
-/// 
+///
 /// Example:
 /// ```dart
 /// final response = buildPacket(42, 'Hello World');
@@ -139,15 +144,18 @@ BuildPacketResponse buildPacket(int messageId, String payload) {
 
     // Call native function
     final requestPtr = request.toNativeUtf8();
-    final responsePtr = _buildPacketNative(requestPtr);
-    calloc.free(requestPtr);
-
-    // Parse response
-    final responseStr = responsePtr.toDartString();
-    _freeStringNative(responsePtr);
-
-    final responseJson = jsonDecode(responseStr) as Map<String, dynamic>;
-    return BuildPacketResponse.fromJson(responseJson);
+    try {
+      final responsePtr = _buildPacketNative(requestPtr);
+      try {
+        final responseJson =
+            jsonDecode(responsePtr.toDartString()) as Map<String, dynamic>;
+        return BuildPacketResponse.fromJson(responseJson);
+      } finally {
+        _freeStringNative(responsePtr);
+      }
+    } finally {
+      calloc.free(requestPtr);
+    }
   } catch (e) {
     return BuildPacketResponse(
       success: false,
@@ -157,10 +165,10 @@ BuildPacketResponse buildPacket(int messageId, String payload) {
 }
 
 /// Parse a BLE packet from bytes
-/// 
+///
 /// Returns a [ParsePacketResponse] with the deserialized message if successful,
 /// or error details if the operation fails.
-/// 
+///
 /// Example:
 /// ```dart
 /// final response = parsePacket([1, 0, 0, 0, 42, ...]);
@@ -175,20 +183,23 @@ ParsePacketResponse parsePacket(List<int> data) {
   try {
     // Build request JSON
     final request = jsonEncode({
-      'data': data,
+      'data': base64Encode(data),
     });
 
     // Call native function
     final requestPtr = request.toNativeUtf8();
-    final responsePtr = _parsePacketNative(requestPtr);
-    calloc.free(requestPtr);
-
-    // Parse response
-    final responseStr = responsePtr.toDartString();
-    _freeStringNative(responsePtr);
-
-    final responseJson = jsonDecode(responseStr) as Map<String, dynamic>;
-    return ParsePacketResponse.fromJson(responseJson);
+    try {
+      final responsePtr = _parsePacketNative(requestPtr);
+      try {
+        final responseJson =
+            jsonDecode(responsePtr.toDartString()) as Map<String, dynamic>;
+        return ParsePacketResponse.fromJson(responseJson);
+      } finally {
+        _freeStringNative(responsePtr);
+      }
+    } finally {
+      calloc.free(requestPtr);
+    }
   } catch (e) {
     return ParsePacketResponse(
       success: false,
