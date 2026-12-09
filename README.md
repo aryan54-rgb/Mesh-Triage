@@ -1,183 +1,92 @@
-# BLE Messenger - Android Flutter + Go MVP
+# BLE Messenger
 
-A direct Bluetooth Low Energy messaging app for Android that allows two phones to exchange text messages without internet or backend infrastructure.
+An Android Flutter + Go app for direct text messaging between two nearby phones, without internet or a backend. This repository implements a single-peer BLE messenger; it does not implement mesh routing or medical triage.
 
-## Quick Start
+## What works in the implementation
 
-### After Cloning This Repository
+- Discovery, connection, disconnect, and rescanning after the scan timeout.
+- Both phones can send on one connection: acknowledged GATT writes in one direction and acknowledged indications in the other.
+- Android runtime permission handling with visible errors and retry controls.
+- Go packet serialization through Dart FFI, including a startup round-trip self-check.
+- UTF-8 text up to **512 bytes**, split into frames that fit even the minimum BLE MTU.
+- Nearby, Chat, and Diagnostics screens; packet and byte counters; connection status and central-side RSSI.
+- Invalid-frame rejection, incomplete-transfer timeout, duplicate message filtering, and bounded in-memory history.
 
-1. **Verify Prerequisites:**
-   ```bash
-   go version          # Ensure Go 1.21+
-   gcc --version       # Ensure C compiler installed (required for CGO)
-   flutter --version   # Ensure latest stable Flutter
-   flutter doctor      # Verify Android SDK and NDK setup
-   ```
+The app is intended for foreground use on **two physical Android phones, Android 7/API 24 or later**, with BLE advertising support. Keep both apps open. Messages are not persisted after app exit, and there is no application-level encryption, identity verification, delivery/read receipt, or background service. Do not use it for sensitive or emergency communications.
 
-2. **Build Go FFI Library for Android:**
-   - **Windows:** `powershell -ExecutionPolicy Bypass -File scripts\build_android_abi.ps1`
-   - **macOS/Linux:** `bash scripts/build_android_abi.sh`
+## Build an APK
 
-3. **Copy Libraries to Flutter:**
-   Copy from `build_output/android/<abi>/libble_packet.so` to `flutter/android/app/src/main/jniLibs/<abi>/`
+Prerequisites:
 
-4. **Run Flutter App:**
-   ```bash
-   cd flutter
-   flutter pub get
-   flutter run
-   ```
+- Flutter **3.35.6 or newer** (Dart 3.9+), Go 1.21+, and a C compiler for host FFI tests.
+- JDK **17**, Android SDK platform **36**, build-tools **35.0.0**, and NDK **27.0.12077973**.
+- `flutter doctor` should report a working Android toolchain. Set `JAVA_HOME`, `ANDROID_HOME`, or `ANDROID_NDK_ROOT` when tools are not auto-detected. `ANDROID_NDK_ROOT` can point to either a versioned NDK directory or its parent.
 
-5. **Run FFI Tests:**
-   Tap "Run Tests" in the app to verify Dart ↔ Go communication
+From the repository root on Windows:
 
-## Project Structure
-
-```
-haik_ble/
-├── go/                          # Go packet serialization module
-│   ├── cmd/ble-packet/          # FFI exports (BuildPacket, ParsePacket)
-│   └── pkg/packet/              # Core packet logic
-├── flutter/                     # Flutter UI and BLE logic
-│   ├── lib/
-│   │   ├── main.dart           # Entry point
-│   │   ├── ffi/                # FFI bindings (Phase 2)
-│   │   ├── services/           # BLE service (Phase 3)
-│   │   ├── models/             # Data models (Phase 3)
-│   │   └── screens/            # UI screens (Phase 3)
-│   └── pubspec.yaml
-├── scripts/                     # Build scripts (portable)
-├── docs/
-│   ├── MIGRATION.md            # Detailed setup guide
-│   └── ARCHITECTURE.md         # Design documentation
-├── build_output/               # Generated binaries (git-ignored)
-└── README.md                   # This file
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/build_apk.ps1
+# If Flutter is not on PATH:
+powershell -ExecutionPolicy Bypass -File scripts/build_apk.ps1 -Flutter C:/path/to/flutter/bin/flutter.bat
 ```
 
-## Technology Stack
+On Linux/macOS:
 
-- **Flutter** (latest stable) - Android UI
-- **Go** (1.21+) - Packet serialization/deserialization
-- **Dart FFI** - Flutter ↔ Go bridge
-- **BLE GATT** - Bluetooth communication
-- **Android NDK** - Native library support
-
-## Key Features
-
-- ✅ 100% Portable - No hardcoded paths
-- ✅ Two-phone BLE messaging
-- ✅ Simple packet format (max 527 bytes)
-- ✅ No encryption/backend (MVP scope)
-- ✅ Detailed diagnostics screen
-- ✅ Cross-platform build scripts
-
-## Phase Breakdown
-
-### Phase 1 ✅ Complete
-- Portable folder structure
-- Go packet serialization module
-- FFI exports: `BuildPacket()`, `ParsePacket()`
-- Migration guide and architecture documentation
-
-### Phase 2 ✅ Complete
-- Dart FFI bindings (`flutter/lib/ffi/ble_packet.dart`)
-- Cross-platform Go Android ABI compilation scripts
-- Flutter test application (7 test suites)
-- Android native library integration
-
-### Phase 3 (Next)
-- Flutter UI (3 screens: Nearby Devices, Chat, Diagnostics)
-- BLE GATT server/client implementation
-- FFI integration with BLE logic
-- Message model and state management
-
-### Phase 4
-- Two-phone testing instructions
-- Debugging guide
-
-## Detailed Documentation
-
-- [Migration Guide](docs/MIGRATION.md) - Setup, troubleshooting, and migration steps
-- [Architecture](docs/ARCHITECTURE.md) - Design decisions, packet format, and FFI interface
-- [Phase 1 Completion](PHASE_1_COMPLETION.md) - Go packet serialization implementation
-- [Phase 2 Completion](docs/PHASE_2_COMPLETION.md) - Dart FFI bindings and Android ABI compilation
-- [Phase 2 Quick Reference](PHASE_2_QUICK_REFERENCE.md) - Quick start for Phase 2
-
-## Testing a Build
-
-### 1. Verify Go Works
 ```bash
-cd go
-go test ./...
+bash scripts/build_apk.sh
 ```
 
-### 2. Build Library
-```bash
-cd go
-go build -o ../build_output/libble_packet.dll -buildmode=c-shared ./cmd/ble-packet
-```
+The scripts compile Go for all four Android ABIs, copy the libraries into `jniLibs`, resolve Flutter dependencies, and build the APK. Find it at:
 
-### 3. Verify Library Exists
-```bash
-ls -la build_output/libble_packet.*
-```
+`flutter/build/app/outputs/flutter-apk/app-debug.apk`
 
-### 4. Run App
+For development after building the libraries:
+
 ```bash
 cd flutter
 flutter run
 ```
 
-## Environment Variables
+Release builds (`-Release` in PowerShell or `--release` in Bash) currently use the Android debug signing key. Configure your own signing before public distribution. The pinned `flutter_blue_plus` dependency has its own license; the app currently selects its nonprofit mode. Review that dependency's license before commercial use.
 
-Most tools are auto-detected. If you need to override:
+## Use it on two phones
 
-**Windows (PowerShell):**
+1. Install the same APK on both phones. Turn Bluetooth on and open BLE Messenger.
+2. Grant Nearby devices access. On Android 11 and earlier, grant Location access and enable system Location for discovery.
+3. Keep both phones on the Nearby screen. Scans last ten seconds; tap **Scan** again if needed. Devices without a broadcast name appear with their Bluetooth address.
+4. **On one phone only**, tap the other phone. Wait for both phones to show Connected.
+5. Open **Chat** on both phones and send messages in either direction. The byte counter accounts for emoji and non-ASCII characters.
+6. Tap **Disconnect** before changing peers. Use **Scan** to reconnect.
+
+If a permission was permanently denied, grant it in Android Settings → Apps → BLE Messenger → Permissions, return to the app, and tap Retry. If Bluetooth was turned off, turn it on and retry. A link failure leaves the unsent text in the composer.
+
+## Automated checks
+
+These scripts build a host Go shared library and run Go tests, Flutter analysis, and Flutter tests against the **real native codec**:
+
 ```powershell
-$env:GOROOT = "C:\Program Files\Go"
-$env:ANDROID_SDK_ROOT = "$env:LOCALAPPDATA\Android\Sdk"
+powershell -ExecutionPolicy Bypass -File scripts/test.ps1
 ```
 
-**macOS/Linux (Bash):**
 ```bash
-export GOROOT="/usr/local/go"
-export ANDROID_SDK_ROOT="$HOME/Android/Sdk"
+bash scripts/test.sh
 ```
 
-## Troubleshooting
+`flutter test` needs `BLE_PACKET_LIBRARY` set to the absolute path of the compiled host library (`.dll`, `.so`, or `.dylib`); the scripts set it automatically. Tests cover native round trips, Unicode byte limits, fragmentation/reassembly, malformed and expired frames, controller errors/retry/disconnect, and disabled send controls.
 
-### Go build fails
-- Verify Go is installed: `go version`
-- Check Go is in PATH
-- Run `go mod download` in `go/` directory
+Radio interoperability requires the [two-phone acceptance checks](docs/TESTING.md); automated host tests cannot verify physical Bluetooth behavior.
 
-### Flutter build fails
-- Run `flutter doctor` and fix any issues
-- Ensure Android SDK is installed
-- Delete `flutter/pubspec.lock` and retry `flutter pub get`
+## Code map
 
-### Library not found in build_output/
-- Verify build script ran without errors
-- Check that `go/cmd/ble-packet/main.go` exists
-- Try `go clean -cache` then rebuild
+| Location | Responsibility |
+| --- | --- |
+| `flutter/lib/screens/` | Discovery, chat, diagnostics, and app shell |
+| `flutter/lib/state/app_controller.dart` | UI state, errors, messages, counters |
+| `flutter/lib/services/ble_transport_service.dart` | Central BLE client, native peripheral bridge, link lifecycle |
+| `flutter/lib/services/packet_framing.dart` | Bounded 20-byte wire frames and reassembly |
+| `flutter/android/app/src/main/kotlin/com/example/ble_messenger/BlePeripheral.kt` | Permissions, advertising, GATT server, acknowledged indications |
+| `flutter/lib/ffi/ble_packet.dart` | Native library loading and JSON/base64 FFI contract |
+| `go/pkg/packet/` | Binary packet format and validation |
+| `scripts/` | Native builds, APK builds, and tests |
 
-See [MIGRATION.md](docs/MIGRATION.md) for more troubleshooting.
-
-## Contributing
-
-This is an MVP. Future enhancements:
-- [ ] iOS support
-- [ ] End-to-end encryption
-- [ ] Message persistence
-- [ ] File transfer
-- [ ] Database backend
-
-## License
-
-MIT License - See LICENSE file (to be added)
-
----
-
-**Status:** Phase 1 Complete | Next: Phase 2  
-**Last Updated:** 2026-06-17  
-**Portable:** ✅ Ready for Migration
+See [Architecture](docs/ARCHITECTURE.md) for the packet and transport protocols.

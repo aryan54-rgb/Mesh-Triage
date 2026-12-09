@@ -1,277 +1,78 @@
-# Architecture & Design Documentation
+# Architecture
 
-## Project Overview
+The application has three layers: Flutter UI/state, BLE transport, and a Go packet codec. There is no backend. Go does not manage Bluetooth.
 
-**BLE Messenger** is an Android-first Flutter + Go MVP that demonstrates direct Bluetooth Low Energy (BLE) communication between two Android phones without internet or backend.
+## Message flow
 
-## Design Philosophy
-
-### Separation of Concerns
-- **Go:** Packet serialization/deserialization ONLY. No BLE logic, no platform code.
-- **Flutter/Dart:** UI, state management, BLE discovery, connection, and GATT operations.
-- **Dart FFI:** Bridge between Dart and Go via C interop.
-
-### Portability First
-- Zero hardcoded absolute paths
-- Relative paths throughout
-- Platform-agnostic build scripts
-- Self-contained module dependencies
-
-## Message Packet Structure
-
-### Byte Layout (Max 527 bytes)
-```
-Offset  Size    Field           Type      Description
-------  ------  -------         -----     ------------------------------------------
-0       1       Version         uint8     Protocol version (currently 1)
-1       4       MessageID       uint32    Unique message identifier (big-endian)
-5       8       Timestamp       int64     Unix timestamp in seconds (big-endian)
-13      2       Length          uint16    Payload length in bytes (big-endian)
-15      0-512   Payload         bytes     UTF-8 encoded text message
-
-Total: 15 bytes header + 512 bytes max payload = 527 bytes max
+```text
+Chat → AppController → Go BuildPacket via Dart FFI
+     → frame encoder → GATT write / indication → remote frame reassembler
+     → Go ParsePacket via Dart FFI → remote AppController → Chat
 ```
 
-### Example Packet (Message: "Hi")
-```
-Hex:  01 00 00 00 42 00 00 00 00 67 D5 A1 00 00 02 48 69
-      |  |----v----|  |--------v--------|  |--v--|  |--v--|
-      Version 1      MessageID = 0x42       Length=2  Payload="Hi"
-                     Timestamp = unixtime
-```
+Each phone starts an Android GATT server and advertises the messenger service. One phone initiates the central connection using `flutter_blue_plus`; it stops advertising while acting as central. The other phone accepts one peer and becomes ready when that peer enables indications on the characteristic. A connection is not considered ready until service discovery and subscription finish.
 
-## Go Module: `github.com/haik/ble-messenger`
+Central sends use writes with response. Peripheral sends use indications (`confirm=true`) and wait for `onNotificationSent` before sending another frame. A message is shown as sent only after all transport operations finish. This is transport acknowledgement, not proof that the other app decoded/read the message. `onValueReceived` is used for incoming central data, avoiding the local-write echo of `lastValueStream`.
 
-### Package Structure
-```
-go/
-├── go.mod                              # Module manifest
-├── go.sum                              # Dependency checksums
-├── cmd/ble-packet/
-│   └── main.go                         # FFI entry point and exports
-└── pkg/packet/
-    └── packet.go                       # Core serialization logic
-```
+The native bridge uses `ble_messenger/peripheral` (methods) and `ble_messenger/peripheral_events` (events). Android GATT callbacks are marshalled onto the main thread. It owns permission requests, the server, CCCD handling, advertising, and one outstanding indication. Android 13+ uses the byte-array overload of `notifyCharacteristicChanged`; older Android uses the legacy overload.
 
-### Exported FFI Functions
+## Packet format (Go protocol version 1)
 
-#### `BuildPacket(requestJSON *C.char) *C.char`
-**Purpose:** Serialize a message into a BLE packet
+All numeric fields use big-endian byte order.
 
-**Input (JSON):**
+| Offset | Bytes | Field |
+| --- | --- | --- |
+| 0 | 1 | Version, currently 1 |
+| 1 | 4 | uint32 message ID |
+| 5 | 8 | int64 Unix timestamp, seconds |
+| 13 | 2 | uint16 payload byte length |
+| 15 | 0–512 | UTF-8 payload |
+
+Maximum packet size is 527 bytes. The parser rejects unsupported versions, size violations, and mismatched payload lengths. The app rejects blank messages and checks UTF-8 byte length before calling Go.
+
+## JSON FFI contract
+
+`BuildPacket`, `ParsePacket`, and `FreeString` are exported from a CGO shared library. Requests and responses are null-terminated UTF-8 JSON strings. Go's `encoding/json` represents `[]byte` as **base64 strings**; Dart explicitly encodes/decodes base64.
+
 ```json
-{
-  "messageId": 66,
-  "payload": "Hello World"
-}
+{"messageId":42,"payload":"Hello"}
 ```
 
-**Output (JSON):**
-```json
-{
-  "success": true,
-  "data": [1, 0, 0, 0, 66, ...],
-  "error": ""
-}
-```
+Build response: `{"success":true,"data":"<base64 packet>"}`.
+Parse request: `{"data":"<base64 packet>"}`.
+Parse response contains `success`, `version`, `messageId`, `timestamp`, and `payload`. An empty payload or zero-valued field may be omitted by Go's JSON tags. Failures contain `success:false` and `error`.
 
-**Error Response (JSON):**
-```json
-{
-  "success": false,
-  "data": null,
-  "error": "payload size 600 exceeds maximum 512"
-}
-```
+Dart frees input allocations in `finally` and frees output strings using Go's `FreeString`. `BLE_PACKET_LIBRARY` can override the library location for host tests. Android normally loads packaged `libble_packet.so`.
 
-#### `ParsePacket(requestJSON *C.char) *C.char`
-**Purpose:** Deserialize a BLE packet into a message
+## Transport framing (version 1)
 
-**Input (JSON):**
-```json
-{
-  "data": [1, 0, 0, 0, 66, 0, 0, 0, 0, 107, 213, 161, 0, 0, 11, 72, 101, 108, 108, 111, 32, 87, 111, 114, 108, 100]
-}
-```
+The 527-byte Go packet cannot fit a minimum-MTU GATT operation. Every write/indication is at most 20 bytes:
 
-**Output (JSON):**
-```json
-{
-  "success": true,
-  "version": 1,
-  "messageId": 66,
-  "timestamp": 1718620961,
-  "payload": "Hello World",
-  "error": ""
-}
-```
+| Offset | Bytes | Field |
+| --- | --- | --- |
+| 0 | 1 | Magic `0xB1` |
+| 1 | 1 | Framing version `1` |
+| 2 | 2 | Transfer ID, big endian, wraps at 65536 |
+| 4 | 1 | Zero-based frame index |
+| 5 | 1 | Total frames (1–38) |
+| 6 | 1–14 | Packet chunk |
 
-**Error Response (JSON):**
-```json
-{
-  "success": false,
-  "version": 0,
-  "messageId": 0,
-  "timestamp": 0,
-  "payload": "",
-  "error": "packet too small: got 10 bytes, need at least 15"
-}
-```
+The sender serializes frames and allows one outgoing message at a time. The receiver requires matching transfer ID, count, and sequential indices. Non-final chunks must have 14 payload bytes. It bounds the result to 527 bytes and rejects a continuation after ten seconds of inactivity. Index zero starts a new transfer. Disconnect resets reassembly; a send failure disconnects to avoid confusing late acknowledgements with a later message.
 
-### Why JSON Over Binary FFI?
+These frames are not compatible with older prototypes that wrote a raw packet directly to the characteristic. Install the same build on both phones.
 
-1. **Simplicity:** Avoids complex C struct marshaling
-2. **Flexibility:** Easy to extend with additional fields
-3. **Debugging:** Human-readable error messages
-4. **Portability:** Works consistently across platforms and Dart FFI implementations
-5. **Safety:** Reduces memory management complexity
+The reserved seven-byte frame `B1 01 00 00 00 00 00` requests session disconnection. A user-initiated disconnect sends this frame before closing GATT. The receiver closes its side without echoing the request. This clears both UIs even on Android stacks where server-side cancellation alone leaves the central connected. Notification failure times out after two seconds and still permits local cleanup.
 
-## BLE GATT Design
+## Lifecycle and state
 
-### Service & Characteristic UUIDs
-- **Service UUID:** `12345678-1234-1234-1234-1234567890ab`
-- **Characteristic UUID:** `87654321-4321-4321-4321-ba0987654321`
-- **Properties:** Read, Write, Notify
+- Scan state follows the plugin stream, including timeout and stop, allowing rescans.
+- BLE connection events update both the peripheral and central UI.
+- Disconnection clears selected peer, writable characteristic, signal strength, subscriptions, and partial packet state.
+- Messages and recent duplicate keys are capped at 500 entries and live only in memory.
+- Duplicate suppression uses peer ID, packet message ID, and packet timestamp.
+- Received timestamps are range-checked before constructing a Dart `DateTime`.
+- UI actions catch failures and expose a retryable error banner. Send is disabled while disconnected, busy, empty, oversized, or already sending.
 
-### Data Flow
-```
-Phone A (Central)                         Phone B (Peripheral)
-  |                                          |
-  +-- BLE Scan ------> (Discovery)          |
-  |                                          |
-  +-- Connect --------------------------------> BLE Server
-  |                                          |
-  +-- Write Packet ---> Characteristic       |
-  |                    (Notification) -----> App Logic
-  |                                    |
-  |                    Parse Packet <--+
-  |                    Display Message
-  |
-  (Reverse for B -> A communication)
-```
+## Scope
 
-## Flutter Integration Points
-
-### Phase 3 Deliverables
-1. **FFI Bindings** (`flutter/lib/ffi/ble_packet.dart`)
-   - Load `libble_packet.so/dll/dylib`
-   - Map `BuildPacket()` and `ParsePacket()` functions
-   - Handle JSON serialization/deserialization
-
-2. **BLE Layer** (`flutter/lib/services/ble_service.dart`)
-   - Use `flutter_blue_plus` or similar package
-   - Implement GattServer (phone as peripheral)
-   - Implement GattClient (phone as central)
-
-3. **State Management** (`flutter/lib/models/`)
-   - Message model
-   - Device model
-   - Connection state
-
-4. **UI** (`flutter/lib/screens/`)
-   - Nearby Devices screen
-   - Chat Window screen
-   - Diagnostics screen
-
-## Build Pipeline
-
-### Development
-```bash
-# From project root
-cd go
-go mod download
-go build -o ../build_output/libble_packet.so -buildmode=c-shared ./cmd/ble-packet
-
-cd ../flutter
-flutter pub get
-flutter run
-```
-
-### Production
-```bash
-# Use build scripts
-bash scripts/build_go_library.sh          # Unix/macOS/Linux
-powershell scripts\build_go_library.ps1   # Windows
-
-cd flutter
-flutter build apk --release                # For distribution
-```
-
-## Error Handling Strategy
-
-### Go Layer
-- Return errors as JSON in the `"error"` field
-- Always set `"success"` boolean flag
-- Never panic or abort (graceful degradation)
-
-### Dart/Flutter Layer
-- Check `success` field first
-- Log errors to diagnostics screen
-- Show user-friendly error messages
-- Retry on recoverable errors
-
-### Example Flow
-```dart
-final response = buildPacket(messageId, "Hello");
-if (!response['success']) {
-  logger.error("Failed to build packet: ${response['error']}");
-  showDialog("Message too long. Max 512 bytes.");
-  return;
-}
-final bytes = response['data'] as List<int>;
-await gattCharacteristic.write(bytes);
-```
-
-## Testing Strategy (Phase 3+)
-
-### Unit Tests (Go)
-```bash
-cd go
-go test ./...
-```
-
-### Integration Tests (Flutter)
-```bash
-cd flutter
-flutter test
-```
-
-### End-to-End Tests (Two Phones)
-- See **Phase 4** output
-
-## Version Management
-
-### Go Module Versioning
-```bash
-go mod tidy          # Clean up dependencies
-go mod verify        # Verify checksums
-go list -m all       # List dependencies
-```
-
-### Flutter Pubspec
-```bash
-flutter pub upgrade  # Update packages
-flutter pub get      # Install packages
-```
-
-## Continuous Integration
-
-Use the build scripts in CI/CD pipelines:
-- GitHub Actions, GitLab CI, Jenkins, etc.
-- Scripts auto-detect platform
-- Fail on build errors
-- Generate binaries for each platform
-
-## Future Enhancements (Post-MVP)
-
-- [ ] iOS support (Phase 3+)
-- [ ] End-to-end encryption (Go layer)
-- [ ] Message acknowledgments (protocol extension)
-- [ ] File transfer (extend payload handling)
-- [ ] Backend sync (optional)
-- [ ] Database persistence (SQLite)
-
----
-
-**Status:** Phase 1 Complete - Go Module & FFI Exports Ready  
-**Next:** Phase 2 - Dart FFI Bindings & Build Scripts
+Foreground Android, one peer at a time, no automatic reconnect, no mesh routing, no persistence, no application encryption or authenticated peer identity. No claim of background or emergency-message reliability. Device radio behavior must be verified with physical phones; see [TESTING.md](TESTING.md).
