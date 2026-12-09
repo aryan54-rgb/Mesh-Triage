@@ -3,7 +3,8 @@
         android:name="android.hardware.bluetooth_le"
         android:required="true" />
 
-    <uses-permission android:name="android.permission.BLUETOOTH_SCAN" />
+    <uses-permission android:name="android.permission.BLUETOOTH_SCAN"
+        android:usesPermissionFlags="neverForLocation" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <uses-permission android:name="android.permission.BLUETOOTH_ADVERTISE" />
     <uses-permission
@@ -17,7 +18,7 @@
         android:maxSdkVersion="30" />
 
     <application
-        android:label="ble_messenger"
+        android:label="BLE Messenger"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         <activity

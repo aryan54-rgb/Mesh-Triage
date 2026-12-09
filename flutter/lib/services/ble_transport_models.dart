@@ -16,10 +16,12 @@ class BleConnectionSnapshot {
   final String status;
   final int? rssi;
   final bool connected;
+  final String? deviceId;
 
   const BleConnectionSnapshot({
     required this.status,
     required this.rssi,
     required this.connected,
+    this.deviceId,
   });
 }

@@ -9,7 +9,6 @@ libble_packet.h
 Thumbs.db
 flutter/.dart_tool/
 flutter/build/
-flutter/pubspec.lock
 go/go.sum
 build_output/
 PHASE_*
