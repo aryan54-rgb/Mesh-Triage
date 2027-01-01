@@ -1,0 +1,99 @@
+name: Release APK
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag name (e.g. v0.1.0-mvp)'
+        required: true
+        default: 'v0.1.0-mvp'
+        type: string
+      prerelease:
+        description: 'Mark release as a pre-release'
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.4'
+          cache: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.35.6'
+          channel: stable
+          cache: true
+      - run: bash scripts/test.sh
+      - uses: android-actions/setup-android@v4
+      - run: sdkmanager 'platforms;android-36' 'build-tools;35.0.0' 'ndk;27.0.12077973'
+      - run: ANDROID_NDK_ROOT="$ANDROID_HOME/ndk/27.0.12077973" bash scripts/build_apk.sh --release
+      - name: Prepare APK asset
+        run: |
+          test -f flutter/build/app/outputs/flutter-apk/app-release.apk
+          cp flutter/build/app/outputs/flutter-apk/app-release.apk ble-messenger.apk
+          ls -lh ble-messenger.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ble-messenger-release
+          path: ble-messenger.apk
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease }}
+          TARGET_SHA: ${{ github.sha }}
+        run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            TAG="$INPUT_TAG"
+            PRERELEASE="$INPUT_PRERELEASE"
+          else
+            TAG="$REF_NAME"
+            PRERELEASE="false"
+            case "$TAG" in
+              *-*) PRERELEASE="true" ;;
+            esac
+          fi
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" ble-messenger.apk --clobber
+          else
+            printf '%s\n' \
+              "Direct 1-to-1 offline BLE messaging prototype (Android Flutter + Go FFI), built from commit \`${TARGET_SHA:0:7}\`." \
+              "" \
+              "### Install & Try" \
+              "- Requires **Android 7 (API 24) or newer** with BLE advertising support." \
+              "- Download \`ble-messenger.apk\` and install it (allow **Install unknown apps**; Play Protect may warn because this build uses the debug signing key)." \
+              "- To send messages, install the same APK on **two nearby Android phones**, turn Bluetooth on, and grant **Nearby devices** permission (plus Location on Android 11 and earlier). On one phone only, tap the other phone on the **Nearby** screen." \
+              "" \
+              "### Scope Note" \
+              "This MVP implements **single-peer** direct BLE chat in the foreground. It does **not** yet implement multi-hop mesh routing, medical triage, persistence, or app-level encryption—do not use it for sensitive or emergency communications." \
+              > release-notes.md
+
+            EXTRA_ARGS=()
+            if [ "$PRERELEASE" = "true" ]; then
+              EXTRA_ARGS+=(--prerelease)
+            fi
+
+            gh release create "$TAG" ble-messenger.apk \
+              --target "$TARGET_SHA" \
+              --title "BLE Messenger $TAG" \
+              --notes-file release-notes.md \
+              "${EXTRA_ARGS[@]}"
+          fi
